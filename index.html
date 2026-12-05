@@ -1,0 +1,621 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>AlQotts12月企画　世界国取りマップ</title>
+  <script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+  <script src="https://cdn.jsdelivr.net/npm/topojson-client@3"></script>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      background-color: #dbeafe; /* 海の色 */
+      font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif;
+      touch-action: none;
+      user-select: none;
+    }
+
+    #map-container {
+      width: 100%;
+      height: 100%;
+      position: relative;
+    }
+
+    svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    .country {
+      stroke: #64748b;
+      stroke-linejoin: round;
+      stroke-linecap: round;
+      cursor: pointer;
+      transition: fill 0.25s ease;
+    }
+
+    .country.selected {
+      stroke: #0f172a;
+      filter: brightness(0.95);
+    }
+
+    /* 上部ランキングバー（人口ポイント順・横スクロール対応） */
+    #legend-bar {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      right: 12px;
+      display: flex;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      gap: 6px;
+      padding-bottom: 4px;
+      z-index: 10;
+      scrollbar-width: none;
+      -ms-overflow-style: none;
+    }
+
+    #legend-bar::-webkit-scrollbar {
+      display: none;
+    }
+
+    .legend-item {
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(6px);
+      padding: 6px 11px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      color: #1e293b;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-shrink: 0;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.12);
+    }
+
+    .legend-rank {
+      font-size: 10px;
+      font-weight: 800;
+      color: #64748b;
+    }
+
+    .legend-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .legend-pop {
+      color: #0f172a;
+      font-weight: 800;
+      margin-left: 2px;
+    }
+
+    /* 更新通知トースト */
+    #update-toast {
+      position: fixed;
+      top: 52px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-8px);
+      background: rgba(15, 23, 42, 0.86);
+      color: #fff;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 5px 12px;
+      border-radius: 999px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.25s ease, transform 0.25s ease;
+      z-index: 15;
+    }
+
+    #update-toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* ズーム操作ボタン */
+    #zoom-controls {
+      position: fixed;
+      right: 12px;
+      bottom: 112px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      z-index: 10;
+    }
+
+    .zoom-btn {
+      width: 42px;
+      height: 42px;
+      border: none;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(6px);
+      color: #0f172a;
+      font-size: 18px;
+      font-weight: 700;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.16);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .zoom-btn:active {
+      background: #e2e8f0;
+      transform: scale(0.96);
+    }
+
+    .zoom-btn.reset {
+      font-size: 11px;
+    }
+
+    /* 下部国情報カード */
+    #info-card {
+      position: fixed;
+      left: 12px;
+      right: 12px;
+      bottom: 14px;
+      background: rgba(255, 255, 255, 0.96);
+      backdrop-filter: blur(8px);
+      border-radius: 16px;
+      padding: 14px 16px;
+      box-shadow: 0 4px 16px rgba(15, 23, 42, 0.16);
+      z-index: 10;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      min-height: 80px;
+    }
+
+    .info-left {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      overflow: hidden;
+    }
+
+    .country-name-ja {
+      font-size: 17px;
+      font-weight: 800;
+      color: #0f172a;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .country-meta {
+      font-size: 12px;
+      color: #475569;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .pop-pill {
+      background: #eff6ff;
+      color: #1d4ed8;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 6px;
+    }
+
+    .owner-badge {
+      padding: 7px 13px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 700;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .owner-unclaimed {
+      background: #f1f5f9;
+      color: #64748b;
+    }
+
+    .placeholder-text {
+      font-size: 13px;
+      color: #64748b;
+      width: 100%;
+      text-align: center;
+    }
+
+    #loading {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+      font-weight: 700;
+      color: #334155;
+      background: #dbeafe;
+      z-index: 20;
+    }
+  </style>
+</head>
+<body>
+  <div id="loading">地図と領土データを読み込み中...</div>
+
+  <div id="map-container">
+    <div id="legend-bar"></div>
+    <div id="update-toast">領土データを更新しました</div>
+
+    <div id="zoom-controls">
+      <button class="zoom-btn" id="zoom-in" aria-label="拡大">＋</button>
+      <button class="zoom-btn" id="zoom-out" aria-label="縮小">－</button>
+      <button class="zoom-btn reset" id="zoom-reset" aria-label="全体表示">全体</button>
+    </div>
+
+    <div id="info-card">
+      <div class="placeholder-text">国の領土をタップすると国名・人口ポイント・支配ユーザーが表示されます</div>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================
+    // 1. スプレッドシート接続設定（ご自身のプロジェクト情報に書き換えてください）
+    // =========================================================
+    const CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vSCfTxDhpPT5GIhK791TExwK37AaS5mTBUtCJzTa7GrtBsCRqJYlyAvo9qeHgDfv5ft39HrOlBKzAkL/pub?gid=288028688&single=true&output=csv"
+    const POLL_INTERVAL_MS = 30000; // 30秒ごとに更新チェック
+
+    // ユーザーID(数値)ごとのカラー定義（16以上は自動で色を割り当て）
+    const presetColors = {
+      1: "#ef4444",  // 赤
+      2: "#3b82f6",  // 青
+      3: "#10b981",  // 緑
+      4: "#f59e0b",  // アンバー（山吹）
+      5: "#8b5cf6",  // 紫
+      6: "#ec4899",  // ピンク
+      7: "#06b6d4",  // シアン（水色）
+      8: "#84cc16",  // ライム（黄緑）
+      9: "#ea580c",  // ディープオレンジ
+      10: "#1e40af", // ネイビー（濃紺）
+      11: "#0d9488", // ティール（青緑）
+      12: "#c026d3", // マゼンタ
+      13: "#92400e", // ブラウン（茶）
+      14: "#be123c", // ワインレッド
+      15: "#475569"  // スレートグレー
+    };
+
+    const userNames = {
+      1: "ラヂオ",
+      2: "やなだ",
+      3: "小松田",
+      4: "野海",
+      5: "ぱーる",
+      6: "伊藤",
+      7: "高",
+      8: "プレイヤー8",
+      9: "プレイヤー9",
+      10: "プレイヤー10",
+      11: "プレイヤー11",
+      12: "プレイヤー12",
+      13: "プレイヤー13",
+      14: "プレイヤー14",
+      15: "プレイヤー15"
+    };
+
+    function getUserName(userId) {
+      return userNames[userId] || `User ${userId}`;
+    }
+
+    const UNCLAIMED_COLOR = "#f8fafc";
+
+    function getUserColor(userId) {
+      if (presetColors[userId]) return presetColors[userId];
+      const hue = (Number(userId) * 137.508) % 360;
+      return `hsl(${hue}, 72%, 52%)`;
+    }
+
+    // DBにレコードがない地域用のフォールバック名称
+    const fallbackNamesJa = {
+      "-99": "コソボ / 未定義地域"
+    };
+
+    // =========================================================
+    // 2. 状態管理変数
+    // =========================================================
+    const container = document.getElementById("map-container");
+    const infoCard = document.getElementById("info-card");
+    const legendBar = document.getElementById("legend-bar");
+    const loadingEl = document.getElementById("loading");
+    const updateToast = document.getElementById("update-toast");
+
+    // { "392": { id: "392", name: "日本", population: 127, userid: 1 }, ... }
+    let countryDataMap = {};
+    let lastSnapshot = "";
+    let isFetching = false;
+
+    let selectedFeature = null;
+    let currentZoomScale = 1;
+    let mapGroup = null;
+
+    // 差分検知用のスナップショット文字列生成
+    function buildSnapshot(dataMap) {
+      return Object.keys(dataMap)
+        .sort()
+        .map((id) => {
+          const item = dataMap[id];
+          return `${id}:${item.userid ?? "null"}:${item.population}:${item.name}`;
+        })
+        .join("|");
+    }
+
+    function showToast(message) {
+      updateToast.textContent = message;
+      updateToast.classList.add("show");
+      setTimeout(() => {
+        updateToast.classList.remove("show");
+      }, 2200);
+    }
+
+    // =========================================================
+    // 3. スプレッドシート データ取得＆差分更新処理
+    // =========================================================
+    async function syncFromSupabase(isInitial = false) {
+      if (isFetching) return;
+      isFetching = true;
+
+      try {
+        // キャッシュ防止のため末尾に現在時刻を付与してCSVを取得
+        const res = await fetch(`${CSV_URL}&t=${Date.now()}`);
+        if (!res.ok) {
+          throw new Error(`HTTPエラー: ${res.status}`);
+        }
+
+        const csvText = await res.text();
+        const rows = d3.csvParse(csvText);
+
+        const nextMap = {};
+        for (const row of rows) {
+          if (!row.id) continue;
+          const id = String(row.id).trim().padStart(3, "0");
+          const rawUserId = (row.userid ?? "").trim();
+          const hasOwner = rawUserId !== "";
+
+          nextMap[id] = {
+            id,
+            name: (row.name || "").trim(),
+            population: Number(row.population) || 0,
+            userid: hasOwner ? Number(rawUserId) : null
+          };
+        }
+
+        const newSnapshot = buildSnapshot(nextMap);
+
+        // 前回と変更がない場合は何もしない
+        if (!isInitial && newSnapshot === lastSnapshot) {
+          return;
+        }
+
+        // 変更があった場合のみステートと画面を更新
+        lastSnapshot = newSnapshot;
+        countryDataMap = nextMap;
+
+        updateMapColors();
+        renderLegend();
+        if (selectedFeature) {
+          updateInfoCard(selectedFeature);
+        }
+
+        if (!isInitial) {
+          showToast("領土データを更新しました");
+        }
+      } catch (err) {
+        console.error("スプレッドシート取得エラー:", err);
+        if (isInitial) {
+          loadingEl.textContent = "データの取得に失敗しました（スプレッドシートの公開設定を確認してください）";
+        }
+      } finally {
+        isFetching = false;
+      }
+    }
+
+    // =========================================================
+    // 4. UI・地図描画更新
+    // =========================================================
+    // 地図の塗り分けのみを更新（ズーム位置や選択状態は維持）
+    function updateMapColors() {
+      if (!mapGroup) return;
+      mapGroup.selectAll(".country").attr("fill", (d) => {
+        const id = String(d.id).padStart(3, "0");
+        const record = countryDataMap[id];
+        if (record && record.userid !== null && !Number.isNaN(record.userid)) {
+          return getUserColor(record.userid);
+        }
+        return UNCLAIMED_COLOR;
+      });
+    }
+
+    // 上部凡例バー（人口ポイントの合計が多い順にソート）
+    function renderLegend() {
+      const userTotals = {};
+
+      Object.values(countryDataMap).forEach((item) => {
+        if (item.userid !== null && !Number.isNaN(item.userid)) {
+          if (!userTotals[item.userid]) {
+            userTotals[item.userid] = {
+              userid: item.userid,
+              totalPop: 0
+            };
+          }
+          userTotals[item.userid].totalPop += item.population;
+        }
+      });
+
+      const sortedUsers = Object.values(userTotals).sort((a, b) => {
+        if (b.totalPop !== a.totalPop) return b.totalPop - a.totalPop;
+        return a.userid - b.userid;
+      });
+
+      if (sortedUsers.length === 0) {
+        legendBar.innerHTML = `<div class="legend-item">占領されている国はありません</div>`;
+        return;
+      }
+
+      legendBar.innerHTML = sortedUsers.map((u, idx) => `
+        <div class="legend-item">
+          <span class="legend-rank">#${idx + 1}</span>
+          <span class="legend-dot" style="background:${getUserColor(u.userid)}"></span>
+          <span>${getUserName(u.userid)}</span>
+          <span class="legend-pop">${u.totalPop.toLocaleString()}pt</span>
+        </div>
+      `).join("");
+    }
+
+    // 下部情報カード（国名・人口ポイント・支配ユーザー表示）
+    function updateInfoCard(feature) {
+      if (!feature) {
+        infoCard.innerHTML = `<div class="placeholder-text">国の領土をタップすると国名・人口ポイント・支配ユーザーが表示されます</div>`;
+        return;
+      }
+
+      const id = String(feature.id).padStart(3, "0");
+      const enName = feature.properties?.name || "Unknown";
+      const record = countryDataMap[id];
+
+      const displayName = record?.name || fallbackNamesJa[id] || enName;
+      const popText = record ? `${record.population.toLocaleString()} pt` : "- pt";
+      const ownerId = record?.userid;
+
+      const badgeHtml = (ownerId !== null && ownerId !== undefined && !Number.isNaN(ownerId))
+        ? `<div class="owner-badge" style="background:${getUserColor(ownerId)}; color:#fff;">${getUserName(ownerId)}</div>`
+        : `<div class="owner-badge owner-unclaimed">未占領</div>`;
+
+      infoCard.innerHTML = `
+        <div class="info-left">
+          <div class="country-name-ja">${displayName}</div>
+          <div class="country-meta">
+            <span class="pop-pill">人口: ${popText}</span>
+            <span>ID: ${id}</span>
+          </div>
+        </div>
+        ${badgeHtml}
+      `;
+    }
+
+    // =========================================================
+    // 5. 初期化処理
+    // =========================================================
+    async function init() {
+      // 地図データとSupabase初期データを並列取得
+      const [world] = await Promise.all([
+        d3.json("https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json"),
+        syncFromSupabase(true)
+      ]);
+
+      const rawFeatures = topojson.feature(world, world.objects.countries).features;
+      const features = rawFeatures.filter((d) => String(d.id).padStart(3, "0") !== "010");
+      const geoCollection = { type: "FeatureCollection", features };
+
+      const svg = d3.select("#map-container")
+        .append("svg")
+        .on("click", () => {
+          selectedFeature = null;
+          mapGroup.selectAll(".country")
+            .classed("selected", false)
+            .attr("stroke-width", 0.6 / currentZoomScale);
+          updateInfoCard(null);
+        });
+
+      mapGroup = svg.append("g");
+
+      const width = container.clientWidth;
+      const height = container.clientHeight;
+
+      const projection = d3.geoNaturalEarth1()
+        .fitExtent([[12, 56], [width - 12, height - 108]], geoCollection);
+
+      const pathGenerator = d3.geoPath().projection(projection);
+
+      mapGroup.selectAll("path")
+        .data(features)
+        .enter()
+        .append("path")
+        .attr("class", "country")
+        .attr("d", pathGenerator)
+        .attr("stroke-width", 0.6)
+        .on("click", function (event, d) {
+          event.stopPropagation();
+          selectedFeature = d;
+
+          mapGroup.selectAll(".country")
+            .classed("selected", false)
+            .attr("stroke-width", 0.6 / currentZoomScale);
+
+          d3.select(this)
+            .raise()
+            .classed("selected", true)
+            .attr("stroke-width", 1.8 / currentZoomScale);
+
+          updateInfoCard(d);
+        });
+
+      // 初回カラー反映
+      updateMapColors();
+
+      // ピンチズーム＆ドラッグ移動
+      const zoom = d3.zoom()
+        .scaleExtent([1, 16])
+        .on("zoom", (event) => {
+          currentZoomScale = event.transform.k;
+          mapGroup.attr("transform", event.transform);
+
+          mapGroup.selectAll(".country")
+            .attr("stroke-width", function () {
+              return d3.select(this).classed("selected")
+                ? 1.8 / currentZoomScale
+                : 0.6 / currentZoomScale;
+            });
+        });
+
+      svg.call(zoom);
+
+      document.getElementById("zoom-in").addEventListener("click", () => {
+        svg.transition().duration(250).call(zoom.scaleBy, 1.8);
+      });
+
+      document.getElementById("zoom-out").addEventListener("click", () => {
+        svg.transition().duration(250).call(zoom.scaleBy, 1 / 1.8);
+      });
+
+      document.getElementById("zoom-reset").addEventListener("click", () => {
+        svg.transition().duration(300).call(zoom.transform, d3.zoomIdentity);
+      });
+
+      window.addEventListener("resize", () => {
+        const w = container.clientWidth;
+        const h = container.clientHeight;
+        projection.fitExtent([[12, 56], [w - 12, h - 108]], geoCollection);
+        mapGroup.selectAll("path").attr("d", pathGenerator);
+      });
+
+      loadingEl.style.display = "none";
+
+      // 30秒ごとにSupabaseをポーリングして差分があれば更新
+      setInterval(() => {
+        syncFromSupabase(false);
+      }, POLL_INTERVAL_MS);
+    }
+
+    init();
+  </script>
+</body>
+</html>
